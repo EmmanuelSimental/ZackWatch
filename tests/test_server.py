@@ -127,7 +127,7 @@ def archivo(result_blancas, result_negras, yo_con_negras=False, gid="987654321")
     ("win", "resigned", True, "perdiste", "1-0"),
     ("timeout", "win", True, "ganaste", "0-1"),
     ("agreed", "agreed", False, "tablas", "1/2-1/2"),
-    ("timevsinsufficient", "timeout", True, "tablas", "1/2-1/2"),
+    ("timevsinsufficient", "timevsinsufficient", True, "tablas", "1/2-1/2"),
 ])
 def test_resumen_del_archivo(blancas, negras, con_negras, outcome, pgn):
     x = server.summarize_archive_game(archivo(blancas, negras, con_negras), "thezackes")
