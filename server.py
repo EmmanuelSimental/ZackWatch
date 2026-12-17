@@ -183,7 +183,7 @@ def api_state():
         return jsonify({
             "username": USERNAME,                     # a quién se vigila
             "isLive": live is not None,               # booleano: ¿hay partida en vivo ahora mismo?
-            "canUseStockfish": live is None,          # fair play: sin motor mientras hay partida en vivo
+            "canUseStockfish": live is None,          # fair play: sin motor, marcas de piezas ni tablero de análisis mientras hay partida en vivo
             "live": live,                             # datos en vivo (fen, relojes, color) o None
             "latest": state["latest"],                # última partida terminada procesada
             "status": state["status"],                # texto de estado del vigilante

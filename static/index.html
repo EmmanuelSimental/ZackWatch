@@ -266,7 +266,7 @@ function drawBoard(el,fen,flip,hl){
     grid.push(r);   // agrega la fila completa a la matriz
   }
   el.innerHTML='';   // borra el tablero anterior
-  const marks=$('safetyToggle').checked?computeSafety(grid):{};   // calcula los triangulitos (si el toggle está activo)
+  const marks=($('safetyToggle').checked&&canUseStockfish)?computeSafety(grid):{};   // calcula los triangulitos (si el toggle está activo y no hay partida en vivo: fair play)
   const ranks=[...Array(8).keys()];       // 0..7 = fila 8..1 del FEN
   const files=[...Array(8).keys()];       // 0..7 = columnas a..h
   const R=flip?[...ranks].reverse():ranks, F=flip?[...files].reverse():files;   // si está girado, recorre al revés
@@ -559,6 +559,7 @@ function importFen(fen,flip){
 }
 // Botón "importar": copia la posición actual del tablero principal
 $('btnImport').onclick=()=>{
+  if(!canUseStockfish)return;   // fair play: durante una partida en vivo no se importa nada
   if(typeof Chess==='undefined'){alert('chess.js no cargó (se necesita internet).');return;}   // sin chess.js no funciona el tablero 2
   const fen=liveMode?lastLiveFen:baseFen();   // en vivo usa la posición del bookmarklet; si no, la del replay/exploración
   if(!fen){alert('No hay posición que importar todavía.');return;}   // nada que importar aún
@@ -567,7 +568,7 @@ $('btnImport').onclick=()=>{
 };
 // Importación automática: se llama cada vez que cambia la posición principal
 function maybeAutoImport(){
-  if(!$('autoImport').checked||typeof Chess==='undefined')return;   // switch apagado o sin chess.js: no hace nada
+  if(!$('autoImport').checked||typeof Chess==='undefined'||!canUseStockfish)return;   // switch apagado, sin chess.js o partida en vivo (fair play): no hace nada
   const fen=liveMode?lastLiveFen:baseFen();   // posición a importar según el modo
   if(!fen)return;   // todavía no hay posición
   if(a2&&a2.startFen===fen)return;   // misma posición: no pisar lo que el usuario mueva en el tablero 2
@@ -729,7 +730,7 @@ function playUci2(u){
 
 // Manejador de clics sobre el tablero 2: mover piezas libremente
 board2El.addEventListener('click',e=>{
-  if(!a2)return;   // nada importado: ignora
+  if(!a2||!canUseStockfish)return;   // nada importado, o partida en vivo (fair play): ignora
   const sqEl=e.target.closest('.sq'); if(!sqEl)return;   // encuentra la casilla clicada
   const sqName=sqEl.dataset.sq;   // su nombre algebraico
   // ¿Había una pieza seleccionada? → intenta mover a la casilla clicada
@@ -782,8 +783,8 @@ async function tick(){
       const flip=pa===2||(pa!==1&&!!(game&&game.userIsBlack));   // decide la orientación
       lastLiveFen=st.live.fen;             // guarda la posición (para el botón de importar)
       renderFen(st.live.fen,flip);         // dibuja la posición en vivo
-      $('btnImport').hidden=false; $('autoImportLbl').hidden=false;   // permite importar también en vivo
-      maybeAutoImport();                   // importa automáticamente si el switch está activo
+      $('btnImport').hidden=true; $('autoImportLbl').hidden=true;   // fair play: en vivo no hay tablero de análisis
+      $('analysis').hidden=true;           // oculta el tablero de análisis mientras dure la partida
       const c=st.live.clocks||[];          // relojes capturados por el bookmarklet
       $('topClock').textContent=c[0]||'--:--';   // reloj de arriba
       $('botClock').textContent=c[1]||'--:--';   // reloj de abajo
@@ -791,10 +792,10 @@ async function tick(){
       $('botName').textContent='TheZackES'; $('botRating').textContent='';  // abajo siempre tú
       $('result').textContent='Partida en curso…';   // aún no hay resultado
       $('evalline').textContent='—';   // sin evaluación en vivo
-      $('bestmove').textContent='Análisis desactivado durante la partida (fair play). Al terminar, el replay con sugerencias carga solo.';   // recuerda el porqué
+      $('bestmove').textContent='Motor, marcas de piezas y tablero de análisis desactivados durante la partida (fair play). Al terminar, el replay con sugerencias carga solo.';   // recuerda el porqué
     }else{
     // ---- MODO REPLAY: no hay partida en vivo ----
-      if(liveMode){liveMode=false;lastGameId=null;if(a2)analyze2();}   // al acabar el live, recarga la última y reactiva sugerencias
+      if(liveMode){liveMode=false;lastGameId=null;$('analysis').hidden=!a2;if(a2)analyze2();}   // al acabar el live, recarga la última, vuelve a mostrar el análisis y reactiva sugerencias
       $('mode').textContent='ÚLTIMA PARTIDA'; $('mode').className='badge';   // pildorita gris
       if(st.latest&&st.latest.id!==lastGameId){lastGameId=st.latest.id;loadGame(st.latest);}   // si hay partida nueva, cárgala
     }

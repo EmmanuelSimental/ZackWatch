@@ -44,5 +44,23 @@ Puedes pegar la URL completa o solo el número.
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install python-chess requests
+.venv/bin/pip install -r requirements.txt
 ```
+
+## Fair play
+
+Mientras el bookmarklet transmite una partida en vivo, la página apaga todas las
+ayudas: el motor, las flechas y la barra de evaluación, las marcas de piezas
+atacadas o sin defensa, y el tablero de análisis (no se puede importar ni mover
+piezas). chess.com cuenta todo eso como ayuda externa. Al terminar la partida
+se vuelven a prender solas. `tests/test_fair_play.py` falla si alguien quita uno
+de esos candados.
+
+## Pruebas
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pytest -q
+```
+
+GitHub Actions las corre en cada push a `main`.

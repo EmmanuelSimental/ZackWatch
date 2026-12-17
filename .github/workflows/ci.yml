@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Pruebas
+        run: pytest -q
+      - name: Sintaxis del JavaScript de la página
+        run: |
+          python - <<'PY'
+          import re
+          s = open("static/index.html", encoding="utf-8").read()
+          open("/tmp/pagina.js", "w").write("\n".join(re.findall(r"<script>(.*?)</script>", s, re.S)))
+          PY
+          node --check /tmp/pagina.js
