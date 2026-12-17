@@ -88,7 +88,7 @@
 <body>  <!-- Cuerpo: todo lo visible de la página -->
 <div class="wrap">  <!-- Contenedor centrado de toda la interfaz -->
   <h1>♞ ZackWatch <span id="mode" class="badge">conectando…</span></h1>  <!-- Título + pildorita de estado (EN VIVO / ÚLTIMA PARTIDA) -->
-  <div class="sub">Partidas de <b>TheZackES</b> en chess.com — detección automática</div>  <!-- Subtítulo descriptivo -->
+  <div class="sub">Partidas de <b id="who">…</b> en chess.com — detección automática</div>  <!-- Subtítulo descriptivo -->
 
   <div class="layout">  <!-- Fila principal: columna del tablero + columna lateral -->
     <div class="boardcol">  <!-- Columna izquierda: tablero principal y sus controles -->
@@ -119,6 +119,14 @@
 
     <div class="side">  <!-- Columna derecha: tarjetas de información -->
       <div class="card"><h2>Resultado</h2><div id="result">—</div><div id="tc" style="color:var(--dim);font-size:13px"></div></div>  <!-- Tarjeta: resultado y control de tiempo -->
+      <div class="card">  <!-- Tarjeta: escoger cuál de tus partidas repasar -->
+        <h2>Tus partidas</h2>
+        <select id="gamePick" style="width:100%;padding:6px;border-radius:8px;background:var(--panel2);color:inherit;border:1px solid var(--panel2)">
+          <option value="">La más reciente (se actualiza sola)</option>
+        </select>  <!-- Selector: vacío = seguir la última partida; un ID = quedarse en esa -->
+        <a id="pgnLink" href="#" download hidden style="display:inline-block;margin-top:8px;font-size:13px;color:inherit">⬇ Descargar PGN</a>  <!-- PGN de la partida que estás viendo -->
+        <div id="pickNote" style="font-size:12px;color:var(--dim);margin-top:4px"></div>  <!-- Avisos del selector -->
+      </div>
       <div class="card">  <!-- Tarjeta: análisis de Stockfish del tablero principal -->
         <h2>Análisis Stockfish <label style="float:right;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" id="suggestToggle" checked> activar</label></h2>  <!-- Título + interruptor del motor -->
         <div id="evalline" style="font-weight:700;font-size:18px">—</div>  <!-- Evaluación numérica de la posición mostrada -->
@@ -468,6 +476,7 @@ function loadGame(g){
     mv.appendChild(row);   // agrega la fila a la lista
   }
   mv.onclick=e=>{const el=e.target.closest('.mv');if(el&&el.dataset.p){stopPlay();setPly(+el.dataset.p);}};   // clic en una jugada → salta a esa posición
+  $('pgnLink').href=`/api/game/${encodeURIComponent(g.id)}/pgn`; $('pgnLink').hidden=false;   // link para bajar el PGN de esta partida
   $('replayControls').hidden=false;   // muestra los controles de replay
   $('btnImport').hidden=false; $('autoImportLbl').hidden=false;   // muestra el botón de importar y el switch automático
   $('blunders').textContent='';   // limpia el resumen de errores anterior
@@ -768,15 +777,52 @@ $('a2Best').onclick=()=>{
 // ============================================================================
 // lastGameId = última partida cargada · lastLiveFen = última posición en vivo recibida
 let lastGameId=null, lastLiveFen=null;
+// pinnedId = partida escogida en el selector (null = seguir la más reciente) · gamesTick = cuenta para refrescar la lista
+let pinnedId=null, gamesTick=0, username='';
+const OUTCOME={ganaste:'✅',perdiste:'❌',tablas:'½'};
+// Rellena el selector con tus últimas partidas (sin perder la que tienes escogida)
+async function refreshGames(){
+  try{
+    const {games}=await (await fetch('/api/games')).json();
+    const sel=$('gamePick'), keep=sel.value;
+    sel.length=1;   // deja solo la opción "La más reciente"
+    for(const x of games||[]){
+      const o=document.createElement('option'); o.value=x.id;
+      const when=x.endTime?new Date(x.endTime*1000).toLocaleString([], {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
+      o.textContent=`${OUTCOME[x.outcome]||''} vs ${x.rival}${x.rivalRating?` (${x.rivalRating})`:''} · ${x.color} · ${x.timeClass} · ${when}`;
+      sel.appendChild(o);
+    }
+    sel.value=[...sel.options].some(o=>o.value===keep)?keep:'';
+  }catch(e){}
+}
+// Al escoger una partida: la carga y se queda en ella; "La más reciente" vuelve al modo automático
+$('gamePick').onchange=async()=>{
+  const id=$('gamePick').value; $('pickNote').textContent='';
+  if(!id){pinnedId=null;lastGameId=null;return;}   // el siguiente tick vuelve a cargar la última
+  pinnedId=id; $('pickNote').textContent='Cargando…';
+  try{
+    const r=await fetch(`/api/game/${encodeURIComponent(id)}`);
+    if(!r.ok)throw new Error(r.status);
+    const g=await r.json();
+    if(pinnedId!==id||liveMode)return;   // cambiaste de opinión o empezó una partida en vivo mientras cargaba
+    lastGameId=g.id; loadGame(g); $('pickNote').textContent='';
+  }catch(e){
+    $('pickNote').textContent='No se pudo cargar esa partida, intenta de nuevo.';
+    pinnedId=null; $('gamePick').value='';
+  }
+};
 async function tick(){
   try{
     const st=await (await fetch('/api/state')).json();   // pide el estado completo al servidor
     $('status').textContent='Servidor: '+st.status;      // pinta el estado de conexión
+    if(st.username&&st.username!==username){username=st.username;$('who').textContent=username;}   // a quién se vigila
+    if(gamesTick--<=0){gamesTick=15;refreshGames();}   // la lista de partidas se refresca cada ~15 s
     isLive=st.isLive!=null?!!st.isLive:!!st.live;        // ¿hay partida en vivo? (con fallback para servidores viejos)
     canUseStockfish=st.canUseStockfish!=null?!!st.canUseStockfish:!isLive;   // el servidor decide si se puede usar el motor
     // ---- MODO EN VIVO: el bookmarklet está transmitiendo tu partida ----
     if(isLive&&st.live){
       liveMode=true; stopPlay(); $('replayControls').hidden=true;   // entra a modo vivo: pausa y oculta el replay
+      $('gamePick').disabled=true; $('pgnLink').hidden=true;   // en vivo no se escoge partida ni se baja PGN
       $('mode').textContent='EN VIVO'; $('mode').className='badge live';   // pildorita roja
       // 2 = juegas con negras → tablero volteado; si no llegó el dato, usa el color de tu última partida
       const pa=Number(st.live.playingAs);
@@ -789,15 +835,23 @@ async function tick(){
       $('topClock').textContent=c[0]||'--:--';   // reloj de arriba
       $('botClock').textContent=c[1]||'--:--';   // reloj de abajo
       $('topName').textContent='Oponente'; $('topRating').textContent='';   // en vivo no sabemos el nombre del rival
-      $('botName').textContent='TheZackES'; $('botRating').textContent='';  // abajo siempre tú
+      $('botName').textContent=username||'Tú'; $('botRating').textContent='';  // abajo siempre tú
       $('result').textContent='Partida en curso…';   // aún no hay resultado
       $('evalline').textContent='—';   // sin evaluación en vivo
       $('bestmove').textContent='Motor, marcas de piezas y tablero de análisis desactivados durante la partida (fair play). Al terminar, el replay con sugerencias carga solo.';   // recuerda el porqué
     }else{
     // ---- MODO REPLAY: no hay partida en vivo ----
-      if(liveMode){liveMode=false;lastGameId=null;$('analysis').hidden=!a2;if(a2)analyze2();}   // al acabar el live, recarga la última, vuelve a mostrar el análisis y reactiva sugerencias
-      $('mode').textContent='ÚLTIMA PARTIDA'; $('mode').className='badge';   // pildorita gris
-      if(st.latest&&st.latest.id!==lastGameId){lastGameId=st.latest.id;loadGame(st.latest);}   // si hay partida nueva, cárgala
+      if(liveMode){   // al acabar el live: vuelve a la última partida (la que acabas de jugar), muestra el análisis y reactiva sugerencias
+        liveMode=false;lastGameId=null;pinnedId=null;gamesTick=0;
+        $('gamePick').disabled=false;$('gamePick').value='';
+        $('analysis').hidden=!a2;if(a2)analyze2();
+      }
+      if(pinnedId){
+        $('mode').textContent='PARTIDA ANTERIOR'; $('mode').className='badge';   // estás repasando una que escogiste
+      }else{
+        $('mode').textContent='ÚLTIMA PARTIDA'; $('mode').className='badge';   // pildorita gris
+        if(st.latest&&st.latest.id!==lastGameId){lastGameId=st.latest.id;loadGame(st.latest);}   // si hay partida nueva, cárgala
+      }
     }
   }catch(e){ $('status').textContent='Sin conexión con el servidor local'; }   // el servidor no responde: avisa
 }

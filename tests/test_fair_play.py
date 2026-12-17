@@ -59,3 +59,13 @@ def test_bookmarklet_uses_page_host():
     """El bookmarklet manda al mismo host y puerto de donde se cargó la página."""
     assert "localhost:8787" not in HTML
     assert "fetch('http://${location.host}/api/push'" in HTML
+
+
+def test_en_vivo_no_se_escoge_partida_ni_se_baja_pgn():
+    vivo = HTML[HTML.index("if(isLive&&st.live){"):HTML.index("}else{", HTML.index("if(isLive&&st.live){"))]
+    assert "$('gamePick').disabled=true" in vivo
+    assert "$('pgnLink').hidden=true" in vivo
+
+
+def test_selector_no_carga_si_empezo_el_vivo():
+    assert "||liveMode)return;" in HTML[HTML.index("$('gamePick').onchange"):][:600]

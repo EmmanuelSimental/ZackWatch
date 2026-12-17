@@ -14,6 +14,12 @@ puerto de donde cargaste la página.
 
 - Detecta y carga automáticamente tu última partida de chess.com (y cada nueva
   al terminar), con replay jugada a jugada, relojes y resultado.
+- **Tus partidas**: el selector de la página lista tus últimas 20 partidas
+  (resultado, rival, color, ritmo y fecha). Escoge una para repasarla con el
+  resumen de errores; "La más reciente" vuelve al modo automático. En vivo el
+  selector se apaga.
+- **Descargar PGN**: baja la partida que estás viendo (`/api/game/<id>/pgn`)
+  para abrirla en el análisis de chess.com, Lichess o donde quieras.
 - **Modo EN VIVO**: arrastra el botón "🔴 ZackWatch Live" de la página a tu barra
   de marcadores; durante una partida en chess.com haz clic en él y la página
   local muestra tu tablero en tiempo real (el bookmarklet lee el tablero de tu

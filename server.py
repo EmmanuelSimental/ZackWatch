@@ -22,8 +22,9 @@ import time         # pausas (sleep) y marcas de tiempo (time())
 from datetime import datetime, timezone   # fecha actual en UTC, para saber qué mes consultar
 
 import chess        # librería python-chess: tablero, jugadas legales, FEN, SAN
+import chess.pgn    # para armar el PGN que se descarga
 import requests     # peticiones HTTP a la API de chess.com
-from flask import Flask, jsonify, request, send_from_directory   # el micro-framework web
+from flask import Flask, Response, abort, jsonify, request, send_from_directory   # el micro-framework web
 
 from watch import TCN, decode_tcn  # mismo decodificador TCN del visor de terminal
 
@@ -72,10 +73,105 @@ app = Flask(__name__, static_folder="static")
 state = {
     "live": None,    # estado empujado por el bookmarklet
     "latest": None,  # última partida terminada, procesada
+    "recent": [],    # resumen de tus últimas partidas (para el selector de la página)
     "status": "iniciando…",   # texto de estado que ve la página
 }
 # Candado para que los dos hilos no lean/escriban "state" al mismo tiempo
 lock = threading.Lock()
+
+RECENT_MAX = 20        # cuántas partidas recientes se ofrecen en el selector
+CACHE_MAX = 30         # cuántas partidas procesadas se guardan en memoria
+games_cache = {}       # id → partida procesada (la última que se pidió va al final)
+past_months = {}       # (año, mes) → partidas de un mes ya cerrado (solo lo usa el vigilante)
+
+# Resultados de la API pública que cuentan como tablas
+DRAW_RESULTS = {"agreed", "repetition", "stalemate", "insufficient", "50move",
+                "timevsinsufficient"}
+
+
+def summarize_archive_game(g: dict, username: str) -> dict | None:
+    """Resume una partida del archivo mensual de la API pública para el selector."""
+    m = re.search(r"(\d{6,})", g.get("url", ""))
+    if not m:
+        return None
+    white, black = g.get("white", {}), g.get("black", {})
+    user_is_black = str(black.get("username", "")).lower() == username
+    me, rival = (black, white) if user_is_black else (white, black)
+    mine = me.get("result", "")
+    if mine == "win":
+        outcome = "ganaste"
+    elif mine in DRAW_RESULTS:
+        outcome = "tablas"
+    else:
+        outcome = "perdiste"
+    if white.get("result") == "win":
+        pgn_result = "1-0"
+    elif black.get("result") == "win":
+        pgn_result = "0-1"
+    elif white.get("result") in DRAW_RESULTS:
+        pgn_result = "1/2-1/2"
+    else:
+        pgn_result = "*"
+    return {
+        "id": m.group(1),
+        "rival": rival.get("username", "?"),
+        "rivalRating": rival.get("rating"),
+        "color": "negras" if user_is_black else "blancas",
+        "outcome": outcome,               # ganaste / perdiste / tablas
+        "pgnResult": pgn_result,          # 1-0 / 0-1 / 1/2-1/2 / *
+        "timeClass": g.get("time_class", ""),
+        "endTime": g.get("end_time"),
+    }
+
+
+def remember_game(processed: dict) -> None:
+    """Guarda una partida procesada en la caché, sacando la más vieja si sobra."""
+    with lock:
+        games_cache.pop(processed["id"], None)
+        games_cache[processed["id"]] = processed
+        while len(games_cache) > CACHE_MAX:
+            games_cache.pop(next(iter(games_cache)))
+
+
+def get_game(game_id: str) -> dict | None:
+    """Partida procesada por ID: de la caché o descargada de chess.com."""
+    with lock:
+        cached = games_cache.get(game_id)
+    if cached:
+        return cached
+    data = fetch_callback(game_id)
+    if not data:
+        return None
+    processed = process_game(game_id, data)
+    remember_game(processed)
+    return processed
+
+
+def build_pgn(g: dict, result: str = "*") -> str:
+    """Arma el PGN de una partida procesada (cabeceras + jugadas)."""
+    pgn = chess.pgn.Game()
+    pgn.headers["Event"] = "Live Chess"
+    pgn.headers["Site"] = "Chess.com"
+    if g.get("endTime"):
+        pgn.headers["Date"] = datetime.fromtimestamp(int(g["endTime"]), timezone.utc).strftime("%Y.%m.%d")
+    pgn.headers["White"] = str(g["white"]["name"])
+    pgn.headers["Black"] = str(g["black"]["name"])
+    for color in ("white", "black"):
+        if g[color].get("rating"):
+            pgn.headers[color.capitalize() + "Elo"] = str(g[color]["rating"])
+    if g.get("timeControl"):
+        pgn.headers["TimeControl"] = str(g["timeControl"])
+    pgn.headers["Link"] = f"https://www.chess.com/game/live/{g['id']}"
+    board = chess.Board()
+    node = pgn
+    for san in g["sans"]:
+        move = board.parse_san(san)
+        node = node.add_variation(move)
+        board.push(move)
+    if result == "*" and board.is_game_over():
+        result = board.result()
+    pgn.headers["Result"] = result
+    return str(pgn) + "\n"
 
 
 def fetch_callback(game_id: str) -> dict | None:
@@ -151,17 +247,27 @@ def poll_archives():
             prev = (now.year - 1, 12) if now.month == 1 else (now.year, now.month - 1)
             months.append(prev)
 
-            games = []   # aquí quedarán las partidas del mes que tenga datos
-            # Prueba el mes actual primero; si está vacío, el anterior
-            for y, m in months:
+            games = []   # partidas del mes actual y, si hacen falta, del anterior
+            for i, (y, m) in enumerate(months):
+                if i > 0 and (y, m) in past_months:   # un mes que ya terminó no cambia:
+                    games = past_months[(y, m)] + games   # se descarga una sola vez
+                    break
                 r = requests.get(
                     f"https://api.chess.com/pub/player/{USERNAME}/games/{y}/{m:02d}",   # API pública mensual
                     headers=HEADERS, timeout=10,
                 )
                 if r.ok:
-                    games = r.json().get("games", [])   # lista de partidas del mes
-                if games:
-                    break   # ya hay partidas: no hace falta mirar el mes anterior
+                    month_games = r.json().get("games", [])
+                    if i > 0:
+                        past_months[(y, m)] = month_games
+                    games = month_games + games   # el mes anterior va antes
+                if len(games) >= RECENT_MAX:
+                    break   # ya hay suficientes para el selector
+
+            # Resumen de las últimas partidas, la más reciente primero
+            recent = [x for x in (summarize_archive_game(g, USERNAME) for g in reversed(games)) if x]
+            with lock:
+                state["recent"] = recent[:RECENT_MAX]
 
             if games:
                 # La API devuelve las partidas en orden cronológico: la última es la más reciente
@@ -176,6 +282,7 @@ def poll_archives():
                     data = fetch_callback(gid)   # descarga sus datos completos
                     if data:
                         processed = process_game(gid, data)   # los convierte al formato de la página
+                        remember_game(processed)              # y la guarda para el selector y el PGN
                         # Guarda la partida procesada en el estado compartido
                         with lock:
                             state["latest"] = processed
@@ -218,6 +325,48 @@ def api_state():
             "status": state["status"],                # texto de estado del vigilante
             "now": time.time(),                       # hora del servidor (por si la página la necesita)
         })
+
+
+@app.get("/api/games")
+def api_games():
+    """Tus últimas partidas terminadas, para escoger cuál repasar."""
+    with lock:
+        return jsonify({"games": list(state["recent"])})
+
+
+def _valid_game_id(game_id: str) -> str:
+    if not re.fullmatch(r"\d{6,15}", game_id):
+        abort(400)
+    return game_id
+
+
+@app.get("/api/game/<game_id>")
+def api_game(game_id):
+    """Una partida terminada, lista para el replay."""
+    try:
+        g = get_game(_valid_game_id(game_id))
+    except requests.RequestException:
+        abort(502)
+    if not g:
+        abort(404)
+    return jsonify(g)
+
+
+@app.get("/api/game/<game_id>/pgn")
+def api_game_pgn(game_id):
+    """Descarga el PGN de una partida (para abrirla en chess.com, Lichess o donde quieras)."""
+    try:
+        g = get_game(_valid_game_id(game_id))
+    except requests.RequestException:
+        abort(502)
+    if not g:
+        abort(404)
+    with lock:
+        summary = next((x for x in state["recent"] if x["id"] == game_id), None)
+    pgn = build_pgn(g, summary["pgnResult"] if summary else "*")
+    return Response(pgn, mimetype="application/x-chess-pgn", headers={
+        "Content-Disposition": f'attachment; filename="zackwatch-{game_id}.pgn"',
+    })
 
 
 @app.route("/api/push", methods=["POST", "OPTIONS"])

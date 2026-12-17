@@ -2,6 +2,8 @@
 import time
 
 import chess
+import chess.pgn
+import io
 import pytest
 
 import server
@@ -15,7 +17,8 @@ def tcn_moves(ucis):
 @pytest.fixture(autouse=True)
 def estado_limpio():
     with server.lock:
-        server.state.update({"live": None, "latest": None, "status": "ok"})
+        server.state.update({"live": None, "latest": None, "recent": [], "status": "ok"})
+        server.games_cache.clear()
     yield
 
 
@@ -104,3 +107,100 @@ def test_preflight_cors(client):
     r = client.open("/api/push", method="OPTIONS")
     assert r.status_code == 200
     assert r.headers["Access-Control-Allow-Origin"] == "*"
+
+
+def archivo(result_blancas, result_negras, yo_con_negras=False, gid="987654321"):
+    yo = {"username": "TheZackES", "rating": 1400}
+    rival = {"username": "Rival", "rating": 1500}
+    blancas, negras = (rival, yo) if yo_con_negras else (yo, rival)
+    return {
+        "url": f"https://www.chess.com/game/live/{gid}",
+        "white": {**blancas, "result": result_blancas},
+        "black": {**negras, "result": result_negras},
+        "time_class": "blitz",
+        "end_time": 1765000000,
+    }
+
+
+@pytest.mark.parametrize("blancas, negras, con_negras, outcome, pgn", [
+    ("win", "checkmated", False, "ganaste", "1-0"),
+    ("win", "resigned", True, "perdiste", "1-0"),
+    ("timeout", "win", True, "ganaste", "0-1"),
+    ("agreed", "agreed", False, "tablas", "1/2-1/2"),
+    ("timevsinsufficient", "timeout", True, "tablas", "1/2-1/2"),
+])
+def test_resumen_del_archivo(blancas, negras, con_negras, outcome, pgn):
+    x = server.summarize_archive_game(archivo(blancas, negras, con_negras), "thezackes")
+    assert x["id"] == "987654321"
+    assert x["rival"] == "Rival" and x["rivalRating"] == 1500
+    assert x["color"] == ("negras" if con_negras else "blancas")
+    assert x["outcome"] == outcome
+    assert x["pgnResult"] == pgn
+
+
+def test_resumen_sin_id_se_descarta():
+    g = archivo("win", "resigned")
+    g["url"] = "https://www.chess.com/game/live/abc"
+    assert server.summarize_archive_game(g, "thezackes") is None
+
+
+def test_lista_de_partidas(client):
+    resumen = server.summarize_archive_game(archivo("win", "resigned"), "thezackes")
+    with server.lock:
+        server.state["recent"] = [resumen]
+    assert client.get("/api/games").get_json() == {"games": [resumen]}
+
+
+def test_partida_por_id_se_descarga_una_vez(client, monkeypatch):
+    llamadas = []
+    monkeypatch.setattr(server, "fetch_callback", lambda gid: llamadas.append(gid) or callback())
+    for _ in range(2):
+        r = client.get("/api/game/123456789")
+        assert r.status_code == 200
+        assert r.get_json()["sans"] == ["e4", "e5", "Nf3", "Nc6"]
+    assert llamadas == ["123456789"]
+
+
+def test_partida_que_no_existe_da_404(client, monkeypatch):
+    monkeypatch.setattr(server, "fetch_callback", lambda gid: None)
+    assert client.get("/api/game/123456789").status_code == 404
+    assert client.get("/api/game/123456789/pgn").status_code == 404
+
+
+def test_id_raro_da_400_sin_ir_a_chess_com(client, monkeypatch):
+    monkeypatch.setattr(server, "fetch_callback", lambda gid: pytest.fail("no debió consultar"))
+    for malo in ["abc", "12", "123456789012345678", "1234567..%2F"]:
+        assert client.get(f"/api/game/{malo}").status_code in (400, 404)
+    assert client.get("/api/game/abc/pgn").status_code == 400
+
+
+def test_chess_com_caido_da_502(client, monkeypatch):
+    def falla(gid):
+        raise server.requests.ConnectionError("sin red")
+    monkeypatch.setattr(server, "fetch_callback", falla)
+    assert client.get("/api/game/123456789").status_code == 502
+
+
+def test_pgn_descargable_y_valido(client, monkeypatch):
+    monkeypatch.setattr(server, "fetch_callback", lambda gid: callback())
+    with server.lock:
+        server.state["recent"] = [{**server.summarize_archive_game(
+            archivo("win", "resigned", gid="123456789"), "thezackes")}]
+    r = client.get("/api/game/123456789/pgn")
+    assert r.status_code == 200
+    assert "zackwatch-123456789.pgn" in r.headers["Content-Disposition"]
+    juego = chess.pgn.read_game(io.StringIO(r.get_data(as_text=True)))
+    assert juego.headers["White"] == "TheZackES"
+    assert juego.headers["Black"] == "Rival"
+    assert juego.headers["Result"] == "1-0"
+    assert juego.headers["WhiteElo"] == "1400"
+    assert juego.headers["Link"].endswith("/123456789")
+    assert [m.uci() for m in juego.mainline_moves()] == ["e2e4", "e7e5", "g1f3", "b8c6"]
+
+
+def test_pgn_sin_resumen_usa_resultado_del_tablero():
+    g = server.process_game("123456789", callback())
+    texto = server.build_pgn(g)
+    assert '[Result "*"]' in texto
+    mate = {**g, "sans": ["f3", "e5", "g4", "Qh4#"]}
+    assert '[Result "0-1"]' in server.build_pgn(mate)
