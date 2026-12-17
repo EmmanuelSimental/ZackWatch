@@ -6,12 +6,16 @@
 - Recibe estado EN VIVO desde el bookmarklet que corre en la pestaña de
   chess.com mientras juegas (POST /api/push).
 
-Uso:  .venv/bin/python server.py   →  http://localhost:8787
+Uso:  .venv/bin/python server.py [--user USUARIO] [--port PUERTO]   →  http://localhost:8787
+
+También se pueden fijar con las variables ZACKWATCH_USER y ZACKWATCH_PORT.
 """
 
 # ============================================================================
 # IMPORTS
 # ============================================================================
+import argparse     # parseo de --user y --port al arrancar
+import os           # variables de entorno ZACKWATCH_USER / ZACKWATCH_PORT
 import re           # expresiones regulares (para extraer el ID de partida de una URL)
 import threading    # hilos: el vigilante de partidas corre en paralelo al servidor web
 import time         # pausas (sleep) y marcas de tiempo (time())
@@ -26,8 +30,33 @@ from watch import TCN, decode_tcn  # mismo decodificador TCN del visor de termin
 # ============================================================================
 # CONFIGURACIÓN
 # ============================================================================
-USERNAME = "thezackes"   # usuario de chess.com que se vigila
-PORT = 8787              # puerto donde escucha el servidor local
+DEFAULT_USER = "thezackes"   # usuario de chess.com que se vigila si no se indica otro
+DEFAULT_PORT = 8787          # puerto por defecto del servidor local
+
+
+def load_config(argv=None, env=None):
+    """Lee usuario y puerto de la línea de comandos o del entorno.
+
+    Prioridad: --user/--port > ZACKWATCH_USER/ZACKWATCH_PORT > valores por defecto.
+    El usuario se guarda en minúsculas porque chess.com no distingue mayúsculas.
+    """
+    env = os.environ if env is None else env
+    ap = argparse.ArgumentParser(description="Visor local de partidas de chess.com")
+    ap.add_argument("--user", default=env.get("ZACKWATCH_USER") or DEFAULT_USER,
+                    help="usuario de chess.com que se vigila")
+    ap.add_argument("--port", type=int, default=int(env.get("ZACKWATCH_PORT") or DEFAULT_PORT),
+                    help="puerto del servidor local")
+    args = ap.parse_args(argv)
+    user = args.user.strip().lower()
+    if not re.fullmatch(r"[a-z0-9_-]{3,25}", user):   # formato de usuario de chess.com
+        ap.error(f"usuario de chess.com inválido: {args.user!r}")
+    if not 1 <= args.port <= 65535:
+        ap.error(f"puerto inválido: {args.port}")
+    return user, args.port
+
+
+USERNAME = DEFAULT_USER   # se reemplaza al arrancar con lo que diga load_config()
+PORT = DEFAULT_PORT
 
 # Cabeceras HTTP que se mandan a chess.com (se presenta como un navegador normal)
 HEADERS = {
@@ -230,6 +259,9 @@ def api_push():
 
 # Punto de entrada: solo corre si se ejecuta directamente (no al importarlo)
 if __name__ == "__main__":
+    # Usuario y puerto: de --user/--port, de ZACKWATCH_USER/ZACKWATCH_PORT o los de siempre
+    USERNAME, PORT = load_config()
+    print(f"Vigilando a {USERNAME} en chess.com")
     # Arranca el hilo vigilante en segundo plano (daemon = muere con el programa)
     threading.Thread(target=poll_archives, daemon=True).start()
     # Anuncia la URL en consola

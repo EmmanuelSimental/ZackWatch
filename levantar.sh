@@ -1,17 +1,34 @@
-#!/bin/zsh
-# Levanta el visor ZackWatch y abre el navegador en http://localhost:8787
-cd "$(dirname "$0")"
+#!/usr/bin/env bash
+# Levanta el visor ZackWatch y abre el navegador en http://localhost:$PORT
+# Funciona en macOS y Linux. Argumentos extra (p. ej. --user otro) se pasan a server.py.
+cd "$(dirname "$0")" || exit 1
 
-if curl -s -o /dev/null --max-time 1 http://localhost:8787/api/state; then
+PORT="${ZACKWATCH_PORT:-8787}"
+URL="http://localhost:$PORT"
+LOG="${TMPDIR:-/tmp}/zackwatch.log"
+
+if [ -x .venv/bin/python ]; then
+  PY=.venv/bin/python
+else
+  echo "No encuentro .venv. Créalo con:"
+  echo "  python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
+  exit 1
+fi
+
+if curl -s -o /dev/null --max-time 1 "$URL/api/state"; then
   echo "ZackWatch ya está corriendo."
 else
   echo "Levantando ZackWatch…"
-  nohup .venv/bin/python server.py >> /tmp/zackwatch.log 2>&1 &
-  for i in {1..20}; do
-    curl -s -o /dev/null --max-time 1 http://localhost:8787/api/state && break
+  ZACKWATCH_PORT="$PORT" nohup "$PY" server.py "$@" >> "$LOG" 2>&1 &
+  for _ in $(seq 1 20); do
+    curl -s -o /dev/null --max-time 1 "$URL/api/state" && break
     sleep 0.5
   done
 fi
 
-open http://localhost:8787
-echo "Visor abierto → http://localhost:8787 (log: /tmp/zackwatch.log)"
+if command -v open >/dev/null 2>&1; then
+  open "$URL"
+elif command -v xdg-open >/dev/null 2>&1; then
+  xdg-open "$URL" >/dev/null 2>&1
+fi
+echo "Visor abierto → $URL (log: $LOG)"

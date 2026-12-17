@@ -53,3 +53,9 @@ def test_en_vivo_se_oculta_el_analisis():
     assert "$('analysis').hidden=true" in vivo
     assert "$('btnImport').hidden=true" in vivo
     assert "maybeAutoImport()" not in vivo
+
+
+def test_bookmarklet_uses_page_host():
+    """El bookmarklet manda al mismo host y puerto de donde se cargó la página."""
+    assert "localhost:8787" not in HTML
+    assert "fetch('http://${location.host}/api/push'" in HTML

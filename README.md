@@ -3,8 +3,14 @@
 ## Visor web local (ZackWatch)
 
 ```bash
-.venv/bin/python server.py   # → http://localhost:8787
+./levantar.sh                          # macOS o Linux: levanta y abre http://localhost:8787
+.venv/bin/python server.py             # o a mano
+.venv/bin/python server.py --user otro_usuario --port 9000
 ```
+
+Por defecto vigila a `thezackes` en el puerto 8787. También puedes usar las
+variables `ZACKWATCH_USER` y `ZACKWATCH_PORT`. El bookmarklet manda al mismo
+puerto de donde cargaste la página.
 
 - Detecta y carga automáticamente tu última partida de chess.com (y cada nueva
   al terminar), con replay jugada a jugada, relojes y resultado.

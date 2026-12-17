@@ -806,7 +806,8 @@ setInterval(tick,1000); tick();   // repite cada segundo, y una vez inmediatamen
 // ============================================================================
 // BOOKMARKLET: el código que corre DENTRO de la pestaña de chess.com
 // y manda tu posición al servidor local cada segundo.
-// (Es un template literal: no insertar comentarios dentro, forma parte del marcador)
+// (Es un template literal: no insertar comentarios dentro, forma parte del marcador.
+//  ${location.host} se rellena al cargar esta página, así sirve con cualquier --port)
 // ============================================================================
 const bmSrc=`(function(){
   if(window.__zackwatch){alert('ZackWatch ya esta activo en esta pestana');return;}
@@ -821,12 +822,12 @@ const bmSrc=`(function(){
   function clocks(){var els=document.querySelectorAll('.clock-component');
     return Array.prototype.slice.call(els,0,2).map(function(e){return e.textContent.replace(/[^0-9:.]/g,'');});}
   function send(){try{
-    fetch('http://localhost:8787/api/push',{method:'POST',mode:'no-cors',
+    fetch('http://${location.host}/api/push',{method:'POST',mode:'no-cors',
       headers:{'Content-Type':'text/plain'},
       body:JSON.stringify({fen:b.game.getFEN(),clocks:clocks(),playingAs:pa()})});
   }catch(e){}}
   window.__zackwatch=setInterval(send,1000);send();
-  console.log('[ZackWatch] transmitiendo a localhost:8787');
+  console.log('[ZackWatch] transmitiendo a ${location.host}');
 })();`;
 // Qué hace el bookmarklet, línea por línea:
 //   1. Si ya está activo en la pestaña (window.__zackwatch), avisa y sale.
